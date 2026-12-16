@@ -7,9 +7,9 @@ profile -- the zero-argument client picks up either.
 """
 
 import argparse
-import sys
 
 import anthropic
+from anthropic.lib.credentials import WorkloadIdentityError
 
 
 def main() -> None:
@@ -21,9 +21,29 @@ def main() -> None:
 
     try:
         run(args.model, args.max_tokens, " ".join(args.prompt))
+    except (WorkloadIdentityError, anthropic.CredentialsError) as err:
+        if "must include 'refresh_token'" in str(err):
+            message = (
+                "Your Anthropic login is missing a refresh token. "
+                "Run `ant auth login`, then retry your prompt.\n"
+                "If this happens again, set ANTHROPIC_API_KEY to an Anthropic API key."
+            )
+        else:
+            message = f"Could not load Anthropic credentials. {err}"
+        parser.exit(1, f"harness: {message}\n")
+    except TypeError as err:
+        # The SDK reports an unconfigured client with a plain TypeError.
+        if "Could not resolve authentication method" not in str(err):
+            raise
+        parser.exit(1, "harness: No Anthropic credentials found. Run `ant auth login` or set ANTHROPIC_API_KEY.\n")
+    except anthropic.AuthenticationError:
+        parser.exit(
+            1,
+            "harness: Anthropic rejected your credentials. "
+            "Check your API key or sign in again with `ant auth login`.\n",
+        )
     except anthropic.APIError as err:
-        print(f"\nharness: {err}", file=sys.stderr)
-        sys.exit(1)
+        parser.exit(1, f"harness: {err}\n")
 
 
 def run(model: str, max_tokens: int, prompt: str) -> None:
