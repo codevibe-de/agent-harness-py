@@ -12,6 +12,7 @@ import argparse
 import sys
 
 import anthropic
+from anthropic.lib.credentials import WorkloadIdentityError
 
 from harness.agent import Agent
 from harness.session import SessionLog
@@ -35,8 +36,24 @@ def main() -> None:
     except KeyboardInterrupt:
         print()  # Ctrl-C ends the run quietly
     except Exception as err:
-        print(f"\nharness: {err}", file=sys.stderr)
-        sys.exit(1)
+        parser.exit(1, f"harness: {_error_message(err)}\n")
+
+
+def _error_message(err: Exception) -> str:
+    if isinstance(err, (WorkloadIdentityError, anthropic.CredentialsError)):
+        if "must include 'refresh_token'" in str(err):
+            return (
+                "Your Anthropic login is missing a refresh token. "
+                "Run `ant auth login`, then retry your prompt.\n"
+                "If this happens again, set ANTHROPIC_API_KEY to an Anthropic API key."
+            )
+        return f"Could not load Anthropic credentials. {err}"
+    # The SDK reports an unconfigured client with a plain TypeError.
+    if isinstance(err, TypeError) and "Could not resolve authentication method" in str(err):
+        return "No Anthropic credentials found. Run `ant auth login` or set ANTHROPIC_API_KEY."
+    if isinstance(err, anthropic.AuthenticationError):
+        return "Anthropic rejected your credentials. Check your API key or sign in again with `ant auth login`."
+    return str(err)
 
 
 def run(args: argparse.Namespace) -> None:
@@ -72,6 +89,6 @@ def run(args: argparse.Namespace) -> None:
             try:
                 agent.run(prompt)
             except Exception as err:
-                print(f"harness: {err}", file=sys.stderr)
+                print(f"harness: {_error_message(err)}", file=sys.stderr)
     finally:
         log.close()
